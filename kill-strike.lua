@@ -502,7 +502,7 @@ createToggle(34, "Team Check ESP", "Синяя полоса = зелёный •
 	setEspState(s)
 end)
 
-createToggle(80, "Aimbot (Characters)", "Жёсткий довод прицела + поворот тела", aimbotEnabled, Color3.fromRGB(168, 48, 210), function(s)
+createToggle(80, "Aimbot (Characters)", "Жёсткая фиксация камеры без тряски", aimbotEnabled, Color3.fromRGB(168, 48, 210), function(s)
 	aimbotEnabled = s and true or false
 	FovCircle.Visible = aimbotEnabled
 	if aimbotEnabled then
@@ -512,7 +512,6 @@ end)
 
 createToggle(126, "Aim Team Check", "Не тянет к союзникам с синей полосой", aimTeamCheckEnabled, Color3.fromRGB(224, 128, 24), function(s)
 	aimTeamCheckEnabled = s and true or false
-	-- Форсируем обновление кэша команд при переключении тумблера
 	lastTargetCacheClock = 0
 end)
 
@@ -568,7 +567,7 @@ createSlider(334, 351, 0, 1000, aimMaxDistance, "Макс. дистанция а
 end)
 
 -- ==========================================
--- МОДУЛЬ AIMBOT (КЭШИРОВАННЫЙ AIM TEAM CHECK + DIST + WALL CHECK)
+-- МОДУЛЬ AIMBOT (СТАБИЛЬНАЯ ФИКСАЦИЯ БЕЗ ТРЯСКИ)
 -- ==========================================
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -783,25 +782,26 @@ local function findBestTargetInFov(cam)
 	return bestPart, bestModel
 end
 
-local function rotateLocalCharacterToTarget(targetPos)
+local function alignBodySmoothly(targetPos)
 	local myChar = LocalPlayer.Character
 	if not myChar then return end
 	local myHrp = myChar:FindFirstChild("HumanoidRootPart")
 	local myHum = myChar:FindFirstChildOfClass("Humanoid")
 	if not myHrp then return end
 
-	local flatDelta = Vector3.new(targetPos.X - myHrp.Position.X, 0, targetPos.Z - myHrp.Position.Z)
-	if flatDelta.Magnitude <= 0.05 then return end
-
-	local lookPos = Vector3.new(targetPos.X, myHrp.Position.Y, targetPos.Z)
-	local desiredBodyCf = CFrame.lookAt(myHrp.Position, lookPos)
-
-	if myHum then
-		myHum.AutoRotate = false
+	if myHum and not myHum.AutoRotate then
+		myHum.AutoRotate = true
 	end
 
-	local bodyAlpha = (aimStiffness >= 95) and 1 or math.clamp((aimStiffness / 100) * 0.85, 0.25, 1)
-	myHrp.CFrame = myHrp.CFrame:Lerp(desiredBodyCf, bodyAlpha)
+	-- Мягко доворачиваем корпус без резких скачков CFrame, чтобы не дёргало камеру
+	local flatDelta = Vector3.new(targetPos.X - myHrp.Position.X, 0, targetPos.Z - myHrp.Position.Z)
+	if flatDelta.Magnitude > 0.25 then
+		local desiredYaw = math.atan2(-flatDelta.X, -flatDelta.Z)
+		local currentCf = myHrp.CFrame
+		local targetYawCf = CFrame.new(currentCf.Position) * CFrame.Angles(0, desiredYaw, 0)
+		local blend = math.clamp((aimStiffness / 100) * 0.22, 0.04, 0.25)
+		myHrp.CFrame = currentCf:Lerp(targetYawCf, blend)
+	end
 end
 
 RunService.RenderStepped:Connect(function(dt)
@@ -821,10 +821,15 @@ RunService.RenderStepped:Connect(function(dt)
 		local camPos = cam.CFrame.Position
 		local aimCf = CFrame.lookAt(camPos, targetPart.Position)
 
-		local camAlpha = (aimStiffness >= 95) and 1 or math.clamp((aimStiffness / 100) * math.clamp(dt * 35, 0.45, 1), 0.2, 1)
-		cam.CFrame = cam.CFrame:Lerp(aimCf, camAlpha)
+		-- При высокой жёсткости фиксируем камеру ровно на цели без дрожания
+		if aimStiffness >= 85 then
+			cam.CFrame = aimCf
+		else
+			local smoothAlpha = math.clamp((aimStiffness / 100) * 0.65, 0.08, 0.65)
+			cam.CFrame = cam.CFrame:Lerp(aimCf, smoothAlpha)
+		end
 
-		rotateLocalCharacterToTarget(targetPart.Position)
+		alignBodySmoothly(targetPart.Position)
 	end
 end)
 
@@ -832,7 +837,7 @@ local FooterLabel = Instance.new("TextLabel")
 FooterLabel.Size = UDim2.new(1, -16, 0, 74)
 FooterLabel.Position = UDim2.fromOffset(8, 374)
 FooterLabel.BackgroundTransparency = 1
-FooterLabel.Text = "RightShift — скрыть • Старт всегда в OFF\nAim Team Check: кэш каждые 0.5 сек без лагов\nДистанция аима: от 0 до 1000"
+FooterLabel.Text = "RightShift — скрыть • Старт всегда в OFF\nЖёсткая фиксация камеры без тряски на цели\nГолова / Тело в Characters • Без лагов"
 FooterLabel.TextColor3 = Color3.fromRGB(155, 168, 190)
 FooterLabel.TextSize = 10
 FooterLabel.Font = Enum.Font.GothamMedium
